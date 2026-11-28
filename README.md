@@ -22,6 +22,14 @@ cat llm_output.txt | python -m jsonheal
 
 Valid JSON is returned untouched. If nothing sensible can be recovered it raises `ValueError`. Truncated output is repaired structurally, so check that the data you get back is complete enough for your use.
 
+## Install
+
+```
+pip install jsonheal
+```
+
+Or copy `jsonheal.py` into your project, it has no dependencies.
+
 ## Test
 
 ```
