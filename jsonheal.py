@@ -11,18 +11,72 @@ def _extract(s):
     starts = [i for i in (s.find("{"), s.find("[")) if i != -1]
     return s[min(starts):] if starts else s
 
-def _fix_quotes_and_comments(s):
-    s = re.sub(r"//[^\n]*", "", s) if not re.search(r"https?://", s) else s
-    s = re.sub(r"/\*.*?\*/", "", s, flags=re.S)
-    s = s.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
-    # single-quoted strings -> double quoted (simple cases)
-    s = re.sub(r"(?<![\w\"])'([^'\n]*)'(?=\s*[:,\}\]])", lambda m: json.dumps(m.group(1)), s)
+def _fix_plain(segment):
+    """Rewrites applied only to text OUTSIDE string literals."""
+    segment = re.sub(r"\bNone\b", "null", segment)
+    segment = re.sub(r"\bTrue\b", "true", segment)
+    segment = re.sub(r"\bFalse\b", "false", segment)
     # unquoted keys
-    s = re.sub(r"([\{,]\s*)([A-Za-z_][\w\-]*)(\s*:)", r'\1"\2"\3', s)
-    s = re.sub(r"\bNone\b", "null", s)
-    s = re.sub(r"\bTrue\b", "true", s)
-    s = re.sub(r"\bFalse\b", "false", s)
-    return s
+    segment = re.sub(r"([\{,]\s*)([A-Za-z_][\w\-]*)(\s*:)", r'\1"\2"\3', segment)
+    return segment
+
+def _normalize(s):
+    """String-aware pass: strip comments, convert single-quoted strings and
+    fix Python literals, all without touching the inside of string values."""
+    s = (s.replace("\u201c", '"').replace("\u201d", '"')
+          .replace("\u2018", "'").replace("\u2019", "'"))
+    out, plain = [], []
+    i, n = 0, len(s)
+
+    def flush_plain():
+        if plain:
+            out.append(_fix_plain("".join(plain)))
+            plain.clear()
+
+    while i < n:
+        ch = s[i]
+        if ch == '/' and i + 1 < n and s[i + 1] == '/':
+            j = s.find('\n', i)
+            i = n if j == -1 else j
+        elif ch == '/' and i + 1 < n and s[i + 1] == '*':
+            j = s.find('*/', i + 2)
+            i = n if j == -1 else j + 2
+        elif ch == '"':
+            flush_plain()
+            j = i + 1
+            while j < n:
+                if s[j] == '\\':
+                    j += 2
+                    continue
+                if s[j] == '"':
+                    break
+                j += 1
+            out.append(s[i:min(j + 1, n)])
+            i = j + 1
+        elif ch == "'":
+            flush_plain()
+            # a ' closes the string only when followed by a JSON delimiter;
+            # otherwise it is an apostrophe inside the value
+            j = i + 1
+            while j < n:
+                if s[j] == '\\':
+                    j += 2
+                    continue
+                if s[j] == "'":
+                    k = j + 1
+                    while k < n and s[k] in ' \t\r\n':
+                        k += 1
+                    if k >= n or s[k] in ':,}]':
+                        break
+                j += 1
+            inner = s[i + 1:j].replace('\\\'', '\'')
+            out.append(json.dumps(inner))
+            i = j + 1
+        else:
+            plain.append(ch)
+            i += 1
+    flush_plain()
+    return "".join(out)
 
 def _close_open(s):
     stack, in_str, esc = [], False, False
@@ -48,11 +102,17 @@ def heal(text: str):
     except Exception:
         pass
     s = _extract(_strip_fences(text)).strip()
-    s = _fix_quotes_and_comments(s)
+    s = _normalize(s)
     s = _close_open(s)
     s = re.sub(r",\s*([\}\]])", r"\1", s)  # trailing commas
     try:
         return json.loads(s)
+    except Exception:
+        pass
+    # tolerate chatter after a complete JSON value: parse just the first value
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(s.lstrip())
+        return obj
     except Exception as e:
         raise ValueError(f"could not repair JSON: {e}")
 
@@ -60,7 +120,11 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="jsonheal")
     p.add_argument("file", nargs="?")
     a = p.parse_args(argv)
-    text = open(a.file, encoding="utf-8").read() if a.file else sys.stdin.read()
+    try:
+        text = open(a.file, encoding="utf-8").read() if a.file else sys.stdin.read()
+    except OSError as e:
+        print(f"jsonheal: {e}", file=sys.stderr)
+        return 2
     try:
         print(json.dumps(heal(text), indent=2, ensure_ascii=False))
     except ValueError as e:
