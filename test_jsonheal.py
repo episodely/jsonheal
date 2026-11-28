@@ -11,3 +11,14 @@ def test_cut_string(): assert heal('{"name": "Al') == {"name": "Al"}
 def test_comment(): assert heal('{"a": 1 // note\n}') == {"a": 1}
 def test_hopeless():
     with pytest.raises(ValueError): heal("no json here at all")
+
+# regression tests: review findings
+def test_trailing_prose_no_fence(): assert heal('{"a": 1} hope this helps!') == {"a": 1}
+def test_prose_both_sides(): assert heal('Here you go: {"a": 1} Let me know.') == {"a": 1}
+def test_none_inside_string_preserved(): assert heal('{note: "None of your business"}') == {"note": "None of your business"}
+def test_true_inside_string_preserved(): assert heal('{status: "True love"}') == {"status": "True love"}
+def test_url_value_plus_comment(): assert heal('{"url": "http://x.com", "a": 1 // note\n}') == {"url": "http://x.com", "a": 1}
+def test_windows_path_preserved(): assert heal('{path: "C://temp/file"}') == {"path": "C://temp/file"}
+def test_apostrophe_in_single_quoted(): assert heal("{'a': 'it\u2019s fine'}") == {"a": "it's fine"}
+def test_block_comment(): assert heal('{"a": /* note */ 1}') == {"a": 1}
+def test_unterminated_single_quote(): assert heal("{'name': 'Ali") == {"name": "Ali"}
