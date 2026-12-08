@@ -9,4 +9,15 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pytest
-      - run: python -m pytest -q
+      - name: pytest
+        run: |
+          set +e
+          python -m pytest -q > pytest.log 2>&1
+          rc=$?
+          {
+            echo '```'
+            tail -80 pytest.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat pytest.log
+          exit $rc
