@@ -35,9 +35,20 @@ def test_hostile_input_never_crashes_uncaught(text):
     except ValueError:
         pass          # a clear refusal is fine; a crash is not
 
-def test_deep_nesting_is_a_value_error_not_a_recursion_crash():
-    with pytest.raises(ValueError):
+def test_deep_nesting_never_propagates_a_recursion_error():
+    # Depending on the interpreter, json.loads may refuse or may parse it;
+    # either way heal must return data or raise ValueError, never RecursionError.
+    try:
         heal("[" * 2000 + "]" * 2000)
+    except ValueError:
+        pass
+
+def test_main_deep_nesting_is_clean(tmp_path, capsys):
+    p = tmp_path / "deep.json"
+    p.write_text("[" * 2000 + "]" * 2000, encoding="utf-8")
+    rc = main([str(p)])
+    err = capsys.readouterr().err
+    assert rc in (0, 1) and "Traceback" not in err and "RecursionError" not in err
 
 def test_non_string_rejected():
     with pytest.raises(TypeError):
