@@ -22,3 +22,78 @@ def test_windows_path_preserved(): assert heal('{path: "C://temp/file"}') == {"p
 def test_apostrophe_in_single_quoted(): assert heal("{'a': 'it\u2019s fine'}") == {"a": "it's fine"}
 def test_block_comment(): assert heal('{"a": /* note */ 1}') == {"a": 1}
 def test_unterminated_single_quote(): assert heal("{'name': 'Ali") == {"name": "Ali"}
+
+# --- adversarial / string-edge regression tests (0.2.0) ---
+import json as _json
+from jsonheal import main
+
+@pytest.mark.parametrize("text", ["", " ", "\n\n\t", "\x00\x01", "{}", "[]", "null", "0",
+                                  "{" * 500, "\u202e{}", "\U0001F600", "x" * 100000])
+def test_hostile_input_never_crashes_uncaught(text):
+    try:
+        heal(text)
+    except ValueError:
+        pass          # a clear refusal is fine; a crash is not
+
+def test_deep_nesting_is_a_value_error_not_a_recursion_crash():
+    with pytest.raises(ValueError):
+        heal("[" * 2000 + "]" * 2000)
+
+def test_non_string_rejected():
+    with pytest.raises(TypeError):
+        heal(None)
+    with pytest.raises(TypeError):
+        heal(b'{"a": 1}')
+
+def test_bom_file_is_healed(tmp_path, capsys):
+    p = tmp_path / "bom.json"
+    p.write_bytes(b'\xef\xbb\xbf{"a": 1}')
+    assert main([str(p)]) == 0
+    assert _json.loads(capsys.readouterr().out) == {"a": 1}
+
+def test_main_missing_file_is_clean(tmp_path, capsys):
+    rc = main([str(tmp_path / "nope.json")])
+    err = capsys.readouterr().err
+    assert rc == 2 and "no such file" in err and "Traceback" not in err
+
+def test_main_directory_is_clean(tmp_path, capsys):
+    rc = main([str(tmp_path)])
+    err = capsys.readouterr().err
+    assert rc == 2 and "is a directory" in err and "Traceback" not in err
+
+def test_main_invalid_utf8_file_is_clean(tmp_path, capsys):
+    p = tmp_path / "bad.json"
+    p.write_bytes(b'\xff\xfe{"a": 1}')
+    rc = main([str(p)])
+    err = capsys.readouterr().err
+    assert rc == 2 and "UTF-8" in err and "Traceback" not in err
+
+def test_main_hopeless_input_is_prefixed_and_exits_1(tmp_path, capsys):
+    p = tmp_path / "x.txt"; p.write_text("no json here at all", encoding="utf-8")
+    assert main([str(p)]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("jsonheal: could not repair") and "Traceback" not in err
+
+class _FakeStdin:
+    def __init__(self, data): self.buffer = __import__("io").BytesIO(data)
+
+def test_main_stdin_bytes(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin", _FakeStdin(b"{'a': 1,}"))
+    assert main([]) == 0
+    assert _json.loads(capsys.readouterr().out) == {"a": 1}
+
+def test_main_stdin_invalid_utf8(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin", _FakeStdin(b"\xff\xfe{"))
+    assert main([]) == 2
+    assert "UTF-8" in capsys.readouterr().err
+
+def test_main_stdin_text_stream(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO('{"a": 1}'))
+    assert main([]) == 0
+    assert _json.loads(capsys.readouterr().out) == {"a": 1}
+
+def test_heal_roundtrip_unicode(tmp_path, capsys):
+    p = tmp_path / "u.json"; p.write_text('{"name": "أحمد", "emoji": "🚀"}', encoding="utf-8")
+    assert main([str(p)]) == 0
+    out = capsys.readouterr().out
+    assert "أحمد" in out and "🚀" in out     # ensure_ascii=False keeps it readable
