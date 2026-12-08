@@ -159,7 +159,13 @@ def main(argv=None):
         print(f"jsonheal: {exc}", file=sys.stderr)
         return 1
     try:
-        print(json.dumps(healed, indent=2, ensure_ascii=False))
+        out = json.dumps(healed, indent=2, ensure_ascii=False)
+    except RecursionError:
+        # a pathologically nested document can parse but not be re-serialized
+        print("jsonheal: the repaired data is nested too deeply to print", file=sys.stderr)
+        return 1
+    try:
+        print(out)
     except BrokenPipeError:
         try:
             sys.stdout.close()
