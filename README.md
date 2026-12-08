@@ -20,7 +20,7 @@ CLI:
 cat llm_output.txt | python -m jsonheal
 ```
 
-Valid JSON is returned untouched. If nothing sensible can be recovered it raises `ValueError`. Truncated output is repaired structurally, so check that the data you get back is complete enough for your use.
+Valid JSON is returned untouched. If nothing sensible can be recovered it raises `ValueError`. Truncated output is repaired structurally, so check that the data you get back is complete enough for your use. The CLI reads files and stdin as UTF-8, strips a BOM if present, and exits 2 with one line on stderr for a missing file, a directory or non-UTF-8 input, never a traceback; input it cannot repair exits 1 with a `jsonheal:` message.
 
 ## Install
 
